@@ -1,0 +1,977 @@
+---
+title: "R Notebook"
+output:
+  pdf_document: default
+  html_notebook: default
+---
+
+```{r}
+# Columnas
+columns <- read.csv("C:/Users/MECHE/Desktop/Bioinformatica Avanzada/Proyecto/Columns.csv", sep = ";", check.names = FALSE)
+#expresion de genes
+expression <- read.csv("C:/Users/MECHE/Desktop/Bioinformatica Avanzada/Proyecto/Expression.csv", sep = ";", check.names = FALSE)
+
+probes<- read.csv("C:/Users/MECHE/Desktop/Bioinformatica Avanzada/Proyecto/Probes.csv", sep = ";", check.names = FALSE)
+```
+
+Exploracion de la estructura
+```{r}
+# Ver dimensiones
+dim(columns)
+dim(expression)
+dim(probes)
+```
+```{r}
+colnames(expression)[1:10]
+```
+```{r}
+head(columns$donor_age)
+```
+
+```{r}
+#Para verificar cuantos donantes hay y quienes son 
+length(unique(columns$donor_name))
+unique(columns$donor_name)
+```
+```{r}
+#Para evaluar la cantidad de genes de la base de datos
+length(unique(probes$`gene-symbol`))
+```
+```{r}
+#Para ver cuantas muestras apartan por edad
+table(columns$donor_age)
+```
+
+```{r}
+#Para saber cuantas regiones cerebrales fueron muestreadas
+length(unique(columns$top_level_structure_name))
+```
+```{r}
+#Para evaluar cantidad de muestras en cada grupo
+table(columns$top_level_structure_name)
+```
+
+```{r}
+#Para determinar si cada muestra de un grupo determinado de edad pertenece a distintas personas
+table(columns$donor_name, columns$donor_age)
+```
+Analisis
+
+```{r}
+# Convertir la edad a número
+columns$age <- as.numeric(gsub(" years", "", columns$donor_age))
+
+# Verificar
+head(columns[, c("donor_age", "age")])
+```
+Transformar expression a formato largo
+```{r}
+# Cargar librerías necesarias
+library(tidyr)
+library(dplyr)
+```
+
+
+```{r}
+# La tabla expression está en formato ancho:
+# filas = probes
+# columnas = muestras x1, x2, x3, ...
+# Vamos a convertirla a formato largo:
+# cada fila será la expresión de un probe en una muestra
+
+expression_long <- expression %>%
+  pivot_longer(
+    cols = -id,                 # Mantiene la columna id fija
+    names_to = "sample_id",     # Crea una columna con el nombre de la muestra: x1, x2, x3...
+    values_to = "expression"    # Crea una columna con el valor de expresión
+  )
+
+# Verificar el resultado
+head(expression_long)
+dim(expression_long)
+```
+Crear un identificador de muestra (sample_id)
+```{r}
+# La tabla 'columns' no tiene una columna llamada sample_id.
+# Sin embargo, sabemos que:
+# fila 1 = x1
+# fila 2 = x2
+# ...
+# fila 1014 = x1014
+
+# Creamos esa columna para poder unir las tablas posteriormente.
+
+columns$sample_id <- paste0("x", 1:nrow(columns))
+
+# Verificamos el resultado
+head(columns[, c("sample_id", "donor_age", "top_level_structure_name")])
+```
+Unir la expresión génica con la información de cada muestra
+```{r}
+# Utilizamos left_join porque queremos conservar
+# TODAS las observaciones de expression_long
+# y agregar la información correspondiente de columns.
+
+expression_metadata <- expression_long %>%
+  left_join(
+    columns,
+    by = "sample_id"
+  )
+
+# Verificamos el resultado
+head(expression_metadata)
+
+# Comprobamos las dimensiones
+dim(expression_metadata)
+```
+
+```{r}
+colSums(is.na(expression_metadata))
+```
+```{r}
+# Contamos todos los valores NA de la matriz expression para verificar que no se haya generado en la formacion de la tabla
+
+sum(is.na(expression))
+```
+```{r}
+
+# Calculamos el número de valores NA por cada muestra
+na_por_muestra <- colSums(is.na(expression))
+
+# Visualizamos las primeras muestras
+head(na_por_muestra)
+
+# Resumen estadístico
+summary(na_por_muestra)
+
+# Ordenamos de mayor a menor
+sort(na_por_muestra, decreasing = TRUE)
+```
+```{r}
+
+# Seleccionamos únicamente las muestras con 1149 valores NA
+muestras_vacias <- na_por_muestra[na_por_muestra == nrow(expression)]
+
+# Número de muestras vacías
+length(muestras_vacias)
+
+# ¿Cuáles son?
+muestras_vacias
+```
+```{r}
+# Seleccionamos únicamente las muestras vacías
+columns %>%
+  filter(sample_id %in% names(muestras_vacias)) %>%
+  count(top_level_structure_name, sort = TRUE)
+```
+```{r}
+
+# ¿Cómo se distribuyen las muestras vacías
+# entre los diferentes grupos de edad?
+
+columns %>%
+  filter(sample_id %in% names(muestras_vacias)) %>%
+  count(donor_age, sort = TRUE)
+```
+
+```{r}
+
+# Las muestras completamente vacías generan filas
+# donde la variable "expression" es NA.
+# Como no contienen información biológica útil,
+# eliminamos únicamente esas observaciones.
+
+expression_metadata <- expression_metadata %>%
+  filter(!is.na(expression))
+
+# Verificamos las nuevas dimensiones
+dim(expression_metadata)
+
+# Confirmamos que ya no existen NA en la expresión
+sum(is.na(expression_metadata$expression))
+```
+```{r}
+# Cada id corresponde a un probe.
+# En la tabla probes encontramos:
+# - símbolo del gen
+# - nombre del gen
+# - cromosoma
+# - entrez ID
+#
+# Agregaremos esa información a cada observación.
+
+expression_final <- expression_metadata %>%
+  left_join(
+    probes,
+    by = "id"
+  )
+
+# Verificamos las dimensiones
+dim(expression_final)
+
+# Visualizamos las primeras filas
+head(expression_final)
+```
+```{r}
+# Contamos cuántos genes no tienen símbolo
+sum(is.na(expression_final$`gene-symbol`))
+```
+
+```{r}
+# Buscar filas completamente duplicadas
+sum(duplicated(expression_final))
+```
+```{r}
+# Mostrar todos los nombres de las columnas
+colnames(expression_final)
+```
+
+```{r}
+# Verificar que no existan genes sin símbolo
+sum(is.na(expression_final$`gene-symbol`))
+
+# Verificar que no existan regiones cerebrales vacías
+sum(is.na(expression_final$top_level_structure_name))
+
+# Verificar edades vacías
+sum(is.na(expression_final$age))
+
+# Verificar muestras vacías
+sum(is.na(expression_final$sample_id))
+
+# Verificar probes (id) vacíos
+sum(is.na(expression_final$id))
+```
+EXPLORACIÓN DE LA EXPRESIÓN GÉNICA
+
+```{r}
+
+# Resumen estadístico de la expresión génica
+summary(expression_final$expression)
+
+# Desviación estándar
+sd(expression_final$expression)
+
+# Varianza
+var(expression_final$expression)
+```
+```{r}
+hist(expression_final$expression,
+     breaks = 50,
+     col = "skyblue",
+     border = "white",
+     main = "Distribución de la expresión génica",
+     xlab = "Nivel de expresión",
+     ylab = "Frecuencia")
+```
+```{r}
+boxplot(expression_final$expression,
+        col = "lightgreen",
+        main = "Distribución general de la expresión",
+        ylab = "Expresión")
+```
+Gráfico QQ para evaluar la normalidad
+```{r}
+qqnorm(expression_final$expression,
+       main = "QQ Plot de la expresión génica")
+
+qqline(expression_final$expression,
+       col = "red",
+       lwd = 2)
+```
+Lo que esta grafica nos quiere decir es que hay muchos genes extremadamente expresados y muchos genes extremadamente reprimidos.
+
+
+CONTAR EL NÚMERO DE OBSERVACIONES POR GEN
+```{r}
+library(dplyr)
+
+# Contamos cuántas observaciones tiene cada gen
+genes_resumen <- expression_final %>%
+  group_by(`gene-symbol`) %>%
+  summarise(
+    n = n()
+  ) %>%
+  arrange(desc(n))
+
+# Visualizamos los primeros genes
+head(genes_resumen)
+
+# Resumen estadístico
+summary(genes_resumen$n)
+
+# Número de genes
+nrow(genes_resumen)
+```
+
+
+```{r}
+library(dplyr)
+
+genes_edades <- expression_final %>%
+  group_by(`gene-symbol`) %>%
+  summarise(
+    edades_distintas = n_distinct(age)
+  ) %>%
+  arrange(edades_distintas)
+
+# Visualizamos los primeros
+head(genes_edades)
+
+# Resumen
+summary(genes_edades$edades_distintas)
+
+# Frecuencia
+```
+
+
+```{r}
+table(genes_edades$edades_distintas)
+```
+No existe ni un solo gen que falte en alguna edad, maravillosoo
+
+RESUMEN DE LA EXPRESIÓN GÉNICA POR EDAD
+```{r}
+expression_final %>%
+  group_by(age) %>%
+  summarise(
+    observaciones = n(),
+    media = mean(expression),
+    mediana = median(expression),
+    desviacion = sd(expression),
+    minimo = min(expression),
+    maximo = max(expression)
+  )
+```
+BOXPLOT DE LA EXPRESIÓN POR EDAD
+
+```{r}
+boxplot(expression ~ age,
+        data = expression_final,
+        col = "skyblue",
+        main = "Expresión génica según la edad",
+        xlab = "Edad",
+        ylab = "Expresión")
+```
+la distribución de la expresión génica es muy similar entre los seis grupos de edad
+
+Violin plot
+```{r}
+library(ggplot2)
+
+ggplot(expression_final,
+       aes(x = factor(age),
+           y = expression)) +
+
+  geom_violin(fill = "lightblue",
+              color = "black") +
+
+  geom_boxplot(width = 0.1,
+               fill = "white") +
+
+  labs(title = "Distribución de la expresión por edad",
+       x = "Edad",
+       y = "Expresión")
+```
+No existen diferencias globales importantes en la distribución de la expresión génica entre edades
+```{r}
+ggplot(expression_final,
+       aes(expression)) +
+
+  geom_histogram(bins = 35,
+                 fill = "steelblue") +
+
+  facet_wrap(~age)
+
+```
+Eso nos dice que los datos son bastante homogéneos
+
+# PROMEDIO DE EXPRESIÓN POR EDAD
+```{r}
+media_edad <- expression_final %>%
+  group_by(age) %>%
+  summarise(media = mean(expression))
+
+media_edad
+```
+
+```{r}
+ggplot(media_edad,
+       aes(age, media)) +
+
+  geom_point(size = 3) +
+  geom_line() +
+
+  labs(title = "Promedio de expresión según la edad",
+       x = "Edad",
+       y = "Expresión promedio")
+```
+Cuando calculas el promedio de casi un millón de observaciones, el resultado naturalmente queda muy cercano a cero.
+
+RESUMEN DE LA EXPRESIÓN POR REGIÓN CEREBRAL
+```{r}
+resumen_region <- expression_final %>%
+  group_by(top_level_structure_name) %>%
+  summarise(
+    observaciones = n(),
+    media = mean(expression),
+    mediana = median(expression),
+    desviacion = sd(expression),
+    minimo = min(expression),
+    maximo = max(expression)
+  ) %>%
+  arrange(desc(media))
+
+# Visualizamos las primeras regiones
+head(resumen_region)
+
+# Número total de regiones
+nrow(resumen_region)
+```
+BOXPLOT DE LA EXPRESIÓN POR REGIÓN
+
+```{r}
+library(ggplot2)
+
+ggplot(expression_final,
+       aes(x = reorder(top_level_structure_name,
+                       expression,
+                       median),
+           y = expression)) +
+
+  geom_boxplot(fill = "lightgreen",
+               outlier.size = 0.3) +
+
+  coord_flip() +
+
+  labs(title = "Distribución de la expresión según la región cerebral",
+       x = "Región cerebral",
+       y = "Expresión")
+```
+Las distribuciones cambian ligeramente entre regiones.
+PROMEDIO DE EXPRESIÓN POR REGIÓN
+```{r}
+ggplot(resumen_region,
+       aes(x = reorder(top_level_structure_name,
+                       media),
+           y = media)) +
+
+  geom_col(fill = "steelblue") +
+
+  coord_flip() +
+
+  labs(title = "Expresión promedio por región cerebral",
+       x = "Región",
+       y = "Expresión promedio")
+```
+una diferencia de 0.4 unidades puede representar miles de genes con un ligero aumento simultáneo, lo cual puede ser biológicamente relevante
+
+VARIABILIDAD DE LA EXPRESIÓN POR REGIÓN
+```{r}
+ggplot(resumen_region,
+       aes(x = reorder(top_level_structure_name,
+                       desviacion),
+           y = desviacion)) +
+
+  geom_col(fill = "tomato") +
+
+  coord_flip() +
+
+  labs(title = "Variabilidad de la expresión por región",
+       x = "Región",
+       y = "Desviación estándar")
+```
+No podemos concluir cuál de ellas es la responsable, pero sí podemos decir que existen diferencias en la dispersión de la expresión.
+
+ANÁLISIS DE EXPRESIÓN GÉNICA SEGÚN LA EDAD
+
+```{r}
+# broom permite extraer fácilmente los resultados
+# de cientos de modelos lineales.
+#install.packages("broom")
+library(broom)
+```
+```{r}
+names(expression_final)
+class(expression_final$age)
+```
+MODELO LINEAL POR GEN: expresión ~ edad
+```{r}
+resultados_edad <- expression_final %>%
+  group_by(`gene-symbol`) %>%
+  do({
+    modelo <- lm(expression ~ age, data = .)
+    
+    tidy_modelo <- broom::tidy(modelo)
+    glance_modelo <- broom::glance(modelo)
+    
+    data.frame(
+      beta_edad = tidy_modelo$estimate[tidy_modelo$term == "age"],
+      p_value = tidy_modelo$p.value[tidy_modelo$term == "age"],
+      r2 = glance_modelo$r.squared
+    )
+  }) %>%
+  ungroup() %>%
+  mutate(
+    FDR = p.adjust(p_value, method = "BH")
+  ) %>%
+  arrange(FDR)
+
+# Ver primeros resultados
+head(resultados_edad)
+```
+```{r}
+summary(resultados_edad$p_value)
+```
+```{r}
+summary(resultados_edad$FDR)
+```
+```{r}
+head(
+  resultados_edad %>%
+    arrange(p_value),
+  20
+)
+```
+```{r}
+hist(resultados_edad$p_value,
+     breaks = 30,
+     main = "Distribución de los p-values",
+     xlab = "p-value",
+     col = "skyblue")
+```
+```{r}
+head(unique(expression_final$`gene-symbol`), 30)
+```
+```{r}
+ejemplo <- expression_final %>%
+  filter(`gene-symbol` == "STYK1")
+
+nrow(ejemplo)
+```
+
+```{r}
+modelo <- lm(expression ~ age, data = ejemplo)
+
+summary(modelo)
+```
+```{r}
+# Genes asociados a enfermedades neurodegenerativas
+
+genes_neuro <- c(
+
+  # Alzheimer
+  "APP","PSEN1","PSEN2","APOE","MAPT",
+  "BACE1","TREM2","BIN1","CLU","PICALM",
+  "ABCA7","SORL1",
+
+  # Parkinson
+  "SNCA","LRRK2","PRKN","PINK1",
+  "PARK7","VPS35","GBA",
+
+  # ALS
+  "SOD1","TARDBP","FUS",
+  "C9orf72","OPTN","TBK1",
+
+  # Huntington
+  "HTT",
+
+  # Demencia frontotemporal
+  "GRN"
+)
+
+
+# Buscar cuáles están presentes
+genes_presentes <- intersect(
+  genes_neuro,
+  unique(expression_final$`gene-symbol`)
+)
+
+genes_presentes
+```
+```{r}
+length(genes_presentes)
+```
+
+```{r}
+names(expression_metadata)
+```
+
+```{r}
+length(unique(expression_final$`gene-symbol`))
+head(unique(expression_final$`gene-symbol`),50)
+tail(unique(expression_final$`gene-symbol`),50)
+```
+
+```{r}
+
+# Ordenar genes según el tamaño del efecto
+
+
+library(dplyr)
+
+genes_mayor_cambio <- resultados_edad %>%
+  mutate(beta_abs = abs(beta_edad)) %>%
+  arrange(desc(beta_abs))
+
+head(genes_mayor_cambio,20)
+```
+
+```{r}
+# Modelo lineal por PROBE: expresión ~ edad
+
+
+resultados_probe <- expression_final %>%
+  group_by(id, `gene-symbol`) %>%
+  do({
+    modelo <- lm(expression ~ age, data = .)
+    tidy_modelo <- broom::tidy(modelo)
+    glance_modelo <- broom::glance(modelo)
+    
+    data.frame(
+      beta_edad = tidy_modelo$estimate[tidy_modelo$term == "age"],
+      p_value = tidy_modelo$p.value[tidy_modelo$term == "age"],
+      r2 = glance_modelo$r.squared
+    )
+  }) %>%
+  ungroup() %>%
+  mutate(
+    FDR = p.adjust(p_value, method = "BH"),
+    beta_abs = abs(beta_edad)
+  ) %>%
+  arrange(p_value)
+
+# Ver resultados
+head(resultados_probe, 20)
+
+# Resumen de p-values
+summary(resultados_probe$p_value)
+
+# Histograma
+hist(resultados_probe$p_value,
+     breaks = 30,
+     main = "Distribución de p-values por probe",
+     xlab = "p-value",
+     col = "skyblue")
+```
+```{r}
+
+# Modelo por PROBE: expresión ~ región cerebral
+
+
+resultados_region_probe <- expression_final %>%
+  group_by(id, `gene-symbol`) %>%
+  do({
+    modelo <- lm(expression ~ top_level_structure_name, data = .)
+    anova_modelo <- anova(modelo)
+    
+    data.frame(
+      p_value_region = anova_modelo$`Pr(>F)`[1],
+      f_statistic = anova_modelo$`F value`[1]
+    )
+  }) %>%
+  ungroup() %>%
+  mutate(
+    FDR_region = p.adjust(p_value_region, method = "BH")
+  ) %>%
+  arrange(FDR_region)
+
+head(resultados_region_probe, 20)
+```
+```{r}
+summary(resultados_region_probe$p_value_region)
+summary(resultados_region_probe$FDR_region)
+sum(resultados_region_probe$FDR_region < 0.05)
+```
+
+```{r}
+genes_interes <- c(
+  "APP","PSEN1","PSEN2","MAPT","APOE","BACE1",
+  "SNCA","PARK7","PRKN","PINK1","LRRK2",
+  "HTT",
+  "SOD1","FUS","TARDBP","C9orf72",
+  "GRN","TBK1","OPTN"
+)
+
+intersect(
+  genes_interes,
+  unique(expression_final$`gene-symbol`)
+)
+```
+
+```{r}
+park7 <- expression_final %>%
+  filter(`gene-symbol` == "PARK7")
+```
+
+```{r}
+park7_region <- park7 %>%
+  group_by(top_level_structure_name) %>%
+  summarise(
+    expresion = mean(expression)
+  ) %>%
+  arrange(desc(expresion))
+```
+
+```{r}
+ggplot(park7_region,
+       aes(x = reorder(top_level_structure_name,
+                       expresion),
+           y = expresion)) +
+geom_col(fill="steelblue")+
+coord_flip()
+```
+```{r}
+summary(
+aov(expression ~ structure_name,
+data = park7)
+)
+```
+```{r}
+genes_neuro <- c(
+"PARK7",
+"SNCA",
+"MAPT",
+"APP",
+"PSEN1",
+"PSEN2",
+"APOE",
+"HTT",
+"SOD1",
+"FUS",
+"TARDBP"
+)
+```
+
+
+```{r}
+intersect(
+genes_neuro,
+unique(expression_final$`gene-symbol`)
+)
+```
+Solo tenemos un solo gen es una limitacion asi que cambiemeos la pregunta de investigacion
+¿Qué genes presentan la mayor especificidad de expresión entre las diferentes regiones del cerebro humano y cuál es su función biológica?
+
+```{r}
+top30_genes <- resultados_region_probe %>%
+  arrange(desc(f_statistic)) %>%
+  distinct(`gene-symbol`, .keep_all = TRUE) %>%
+  slice(1:30)
+
+top30_genes
+```
+```{r}
+genes_top <- top30_genes$`gene-symbol`
+genes_top
+```
+
+
+```{r}
+expresion_top <- expression_final %>%
+  filter(`gene-symbol` %in% genes_top) %>%
+  group_by(`gene-symbol`,
+           top_level_structure_name) %>%
+  summarise(
+    expresion = mean(expression),
+    .groups="drop"
+  )
+
+head(expresion_top)
+```
+
+```{r}
+#install.packages("pheatmap")
+```
+```{r}
+library(pheatmap)
+library(tidyr)
+```
+
+```{r}
+matriz_heat <- expresion_top %>%
+  pivot_wider(
+    names_from = top_level_structure_name,
+    values_from = expresion
+  )
+```
+
+```{r}
+rownames(matriz_heat) <- matriz_heat$`gene-symbol`
+
+matriz_heat <- matriz_heat[,-1]
+```
+
+```{r}
+pheatmap(
+matriz_heat,
+scale="row",
+cluster_rows=TRUE,
+cluster_cols=TRUE
+)
+```
+Como se ve muy cargado solo se trabajara con 20 genes
+```{r}
+# ==========================================
+# HEATMAP MEJORADO: Top 20 genes por región
+# ==========================================
+
+library(dplyr)
+library(tidyr)
+library(pheatmap)
+
+# Seleccionar los 20 genes/probes con mayor F-statistic
+top20_genes <- resultados_region_probe %>%
+  arrange(desc(f_statistic)) %>%
+  distinct(`gene-symbol`, .keep_all = TRUE) %>%
+  slice(1:20)
+
+genes_top20 <- top20_genes$`gene-symbol`
+
+# Calcular la expresión promedio de esos genes por región principal
+expresion_top20 <- expression_final %>%
+  filter(`gene-symbol` %in% genes_top20) %>%
+  group_by(`gene-symbol`, top_level_structure_name) %>%
+  summarise(
+    expresion = mean(expression),
+    .groups = "drop"
+  )
+
+# Convertir la tabla a formato matriz para el heatmap
+matriz_heatmap20 <- expresion_top20 %>%
+  pivot_wider(
+    names_from = top_level_structure_name,
+    values_from = expresion
+  )
+
+# Colocar los genes como nombres de fila
+matriz_heatmap20 <- as.data.frame(matriz_heatmap20)
+rownames(matriz_heatmap20) <- matriz_heatmap20$`gene-symbol`
+
+# Eliminar la columna de genes porque ya está como rowname
+matriz_heatmap20 <- matriz_heatmap20[, -1]
+
+# Convertir a matriz numérica
+matriz_heatmap20 <- as.matrix(matriz_heatmap20)
+
+# Generar heatmap mejorado
+pheatmap(
+  matriz_heatmap20,
+  scale = "row",
+  cluster_rows = TRUE,
+  cluster_cols = TRUE,
+  fontsize_row = 10,
+  fontsize_col = 8,
+  angle_col = 45,
+  border_color = NA,
+  color = colorRampPalette(c("navy", "white", "firebrick3"))(100),
+  main = "Top 20 genes con mayor variación regional"
+)
+```
+
+Analisis de enriquesimiento
+
+```{r}
+# ENRIQUECIMIENTO FUNCIONAL GO - TOP 20 GENES
+
+# Instalar paquetes si aún no los tienes
+#if (!requireNamespace("BiocManager", quietly = TRUE))
+#  install.packages("BiocManager")
+
+#BiocManager::install("clusterProfiler")
+#BiocManager::install("org.Hs.eg.db")
+#BiocManager::install("enrichplot")
+
+# Cargar librerías
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(enrichplot)
+library(dplyr)
+```
+```{r}
+library(clusterProfiler)
+library(org.Hs.eg.db)
+
+genes_top20 <- unique(top20_genes$`gene-symbol`)
+
+genes_entrez <- bitr(
+  genes_top20,
+  fromType = "SYMBOL",
+  toType = "ENTREZID",
+  OrgDb = org.Hs.eg.db
+)
+
+genes_entrez
+```
+
+
+```{r}
+
+# Enriquecimiento Gene Ontology - Biological Process
+
+
+go_bp <- enrichGO(
+  gene = genes_entrez$ENTREZID,
+  OrgDb = org.Hs.eg.db,
+  keyType = "ENTREZID",
+  ont = "BP",
+  pAdjustMethod = "BH",
+  pvalueCutoff = 0.05,
+  qvalueCutoff = 0.2,
+  readable = TRUE
+)
+
+# Ver resultados
+head(go_bp)
+```
+```{r}
+#install.packages("theme")
+library(ggplot2)
+```
+
+
+```{r}
+library(enrichplot)
+dotplot(go_bp,
+        showCategory = 10,
+        font.size = 10,
+        title = "Enriquecimiento GO: procesos biológicos") +
+  theme(
+    axis.text.y = element_text(size = 9),
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  )
+```
+```{r}
+barplot(go_bp,
+        showCategory = 10,
+        title = "Procesos biológicos enriquecidos") +
+  theme(
+    axis.text.y = element_text(size = 9),
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  )
+```
+```{r}
+png("GO_dotplot_top20.png", width = 2500, height = 1800, res = 300)
+dotplot(go_bp, showCategory = 10, font.size = 10,
+        title = "Enriquecimiento GO: procesos biológicos")
+dev.off()
+
+png("GO_barplot_top20.png", width = 2500, height = 1800, res = 300)
+barplot(go_bp, showCategory = 10,
+        title = "Procesos biológicos enriquecidos")
+dev.off()
+```
+
+
+```{r}
+set.seed(123)
+
+cnetplot(
+  go_bp,
+  showCategory = 5
+)
+```
+Los círculos grises representan los genes.
+Los círculos amarillos representan los procesos biológicos encontrados por el análisis.
+
+
